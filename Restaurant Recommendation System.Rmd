@@ -1,0 +1,210 @@
+---
+title: "Restaurant Recommendation System using Statistical Models"
+author: "Sanya Sajin"
+date: "2025-06-26"
+output:
+  word_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Introduction
+
+This project is going to recommend restaurants to customers based on their preferences. To do this, I built two models: a decision tree and a K-nearest neighbors (KNN) model. The input features used in both models are price (low, medium, high), food rating (frating), and service rating(srating).
+```{r message= FALSE, warning=FALSE}
+setwd("C:/Users/Sanya Sajin/Downloads/415_datasets")
+mydata = read.csv("chefmozcuisine.csv")        
+price = read.csv("geoplaces2.csv")[, c("placeID","price")]
+ratings = read.csv("rating_final.csv")[, c("placeID","food_rating", "service_rating")]
+data = merge(price, mydata, by="placeID")
+data = merge(data, ratings, by="placeID")
+data$Rcuisine = NULL
+data = na.omit(data)
+head(data)
+```
+
+To evaluate both models, I split the dataset into 80% training data and 20% testing data using the tetr function. This lets us train the models on a majority of the data and then check their accuracy on new data they haven’t seen before.
+
+```{r}
+colnames(data) = c("restaurant", "price", "frating", "srating")
+
+tetr = function(Xk, p){
+  n = nrow(Xk)
+  n_train = floor(n * p)
+  index_train = sample(seq(1, n), n_train, replace = FALSE)
+  index_test = setdiff(seq(1, n), index_train)
+  train_data = Xk[index_train, ]
+  test_data = Xk[index_test, ]
+  return(list(training = train_data, testing = test_data))
+}
+
+split = tetr(data, 0.8)
+train = split$training
+test = split$testing
+
+```
+
+#Model #1: Decision Tree
+
+I chose the decision tree because it’s straightforward and easy to understand. It makes recommendations based on clear rules using the most important features. This helps us see exactly why a restaurant is recommended.
+```{r}
+impure = function(x) {
+  p = prop.table(table(x))
+  val = 1 - sum(p^2)
+  return(val)
+}
+
+wmean = function(values, weights) {
+  if (length(values) != length(weights)) {
+    stop("Length of values and weights must be the same.")
+  }
+  return(sum(values * weights) / sum(weights))
+}
+
+features = list(
+  price = unique(train$price),
+  frating = unique(train$frating),
+  srating = unique(train$srating)
+)
+
+results = list()
+
+for (f in names(features)) {
+  split_vals = as.character(features[[f]])
+  gini_scores = numeric(length(split_vals))
+  
+  for (i in seq_along(split_vals)) {
+    split = split_vals[i]
+    left = train$restaurant[(train[[f]]) == split]
+    right = train$restaurant[(train[[f]]) != split]
+
+    g1 = impure(left)
+    g2 = impure(right)
+    weights = c(length(left), length(right))
+    gini_scores[i] = wmean(c(g1, g2), weights)
+  }
+
+    best_idx = which.min(gini_scores)
+    results[[f]] = list(
+      best_split = split_vals[best_idx],
+      gini = gini_scores[best_idx]
+    )
+  }
+
+print(results)
+
+```
+
+I used Gini impurity to find the best feature splits. This helps identify which values of price, food rating, and service rating best separate the restaurant classes. We used these to create a simple if-else structure for predictions.
+```{r}
+most_common = function(x) {
+  tbl = table(x)
+  return(names(tbl)[which.max(tbl)])
+}
+
+most_common = function(x) {
+  tbl = table(x)
+  return(names(tbl)[which.max(tbl)])
+}
+
+Tree = ifelse(test$price == "high", most_common(train$restaurant[train$price == "high"]),
+              ifelse(test$frating == 2, most_common(train$restaurant[train$price != "high" & train$frating == 2]), 
+                     ifelse(test$srating == 0,most_common(train$restaurant[train$price != "high" & train$frating != 2 & train$srating == 0]), most_common(train$restaurant[train$price != "high" & train$frating != 2 & train$srating != 0]))))
+```
+
+To measure model performance, I calculated accuracy. This tells us how well the decision tree is doing in recommending the correct restaurant.
+```{r}
+accuracy = (mean(Tree == test$restaurant)*100)
+print(accuracy)
+```
+
+#Model #2: K Nearest Neighbors 
+I also chose K-nearest neighbors (KNN) because it recommends restaurants based on similarity to other customers’ preferences. 
+```{r}
+myknn = function(reference, comparison_matrix, class_vector, k, L= 2) {
+  reference = as.numeric(reference)
+  comparison_matrix = as.matrix(comparison_matrix)
+  distances = numeric(nrow(comparison_matrix))
+  for (i in 1:nrow(comparison_matrix)) {
+    dist = sum(abs(reference - comparison_matrix[i, ])^L)^(1/L)
+    distances[i] = dist
+  }
+  k_indices = order(distances)[1:k]
+  k_classes = class_vector[k_indices]
+  class_counts = table(k_classes)
+  yhat = names(class_counts)[which.max(class_counts)]
+  output = list(
+    distances = round(distances, 4),
+    indices = k_indices,
+    neighbor_classes = k_classes, 
+    yhat = yhat
+  )
+  
+  return(output)
+}
+
+train$price_num = ifelse(train$price == "low", 1,
+                   ifelse(train$price == "medium", 2,
+                          ifelse(train$price == "high", 3, 0)))
+
+test$price_num = ifelse(test$price == "low", 1,
+                  ifelse(test$price == "medium", 2,
+                         ifelse(test$price == "high", 3, 0)))
+X_train = as.matrix(train[, c("price_num", "frating", "srating")])
+X_test = as.matrix(test[, c("price_num", "frating", "srating")])
+y_train = train$restaurant
+k = 5
+
+predictions = character(nrow(X_test))
+for(i in 1:nrow(X_test)) {
+  res = myknn(X_test[i, ], X_train, y_train, k)
+  predictions[i] = res$yhat
+}
+
+
+accuracy = (mean(predictions == test$restaurant)*100)
+print(accuracy)
+
+```
+
+The KNN model also uses the same features, but it treats them as coordinates in space. It finds the 5 most similar training observations for each test point and recommends the most common restaurant among those neighbors. Accuracy was used again as the performance metric.
+```{r}
+
+example = data.frame(
+  name = c("Sanya", "Ann", "Tanisha", "Sandy", "Claire"),
+  price = c("high", "low", "medium", "medium", "high"),
+  frating = c(2, 0, 1, 2, 1),
+  srating = c(2, 1, 0, 0, 2)
+)
+
+example$price_num = ifelse(example$price == "low", 1,
+                           ifelse(example$price == "medium", 2, 3))
+
+example$tree_prediction = ifelse(example$price == "high",
+                                 most_common(train$restaurant[train$price == "high"]),
+                                 ifelse(example$frating == 2,
+                                        most_common(train$restaurant[train$price != "high" & train$frating == 2]),
+                                        ifelse(example$srating == 0,
+                                               most_common(train$restaurant[train$price != "high" & train$frating != 2 & train$srating == 0]),
+                                               most_common(train$restaurant[train$price != "high" & train$frating != 2 & train$srating != 0]))))
+
+X_example = as.matrix(example[, c("price_num", "frating", "srating")])
+knn_preds = character(nrow(X_example))
+for (i in 1:nrow(X_example)) {
+  result = myknn(X_example[i, ], X_train, y_train, k)
+  knn_preds[i] = result$yhat
+}
+example$knn_prediction = knn_preds
+
+example[, c("name", "price", "frating", "srating", "tree_prediction", "knn_prediction")]
+```
+
+Here is an example of five individuals with different preferences. For each person, both models suggest a restaurant. This shows how the models respond to new input and personalize recommendations.
+
+
+#Discussion
+
+Thus, we see here that the decision tree model has higher accuracy compared to KNN for this analysis. This suggests that the decision tree was able to capture the structure in the data more effectively. This is likely because decision trees are better at capturing variable interactions and handling non-linear relationships, whereas KNN relies solely on distance metrics.
